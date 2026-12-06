@@ -1238,7 +1238,7 @@ const Lib = (() => {
      *      const decompressed = await strCompress.decompress(compressed);
      * })()
      */
-    function createStrCompress(pakoCode, pakoUrl = "https://cdnjs.cloudflare.com/ajax/libs/pako/2.2.0/pako.min.js") {
+    function createStrCompress(pakoCode, pakoUrl = "https://cdnjs.cloudflare.com/ajax/libs/pako/3.0.3/browser/pako.umd.min.js") {
         let worker = createWorker(`
             ${pakoCode || `importScripts('${pakoUrl}')`}
             onmessage = function(e) {
@@ -1247,6 +1247,8 @@ const Lib = (() => {
                 postMessage({ data: bytes, requestId }, [bytes.buffer]);
             }
         `);
+
+        // ! 以下 Base64 轉換方式, 是舊版寫法, 雖說可能有性能問題, 但目前沒遇到就不改了
 
         const encoder = new TextEncoder();
         const decoder = new TextDecoder();
