@@ -1248,8 +1248,6 @@ const Lib = (() => {
             }
         `);
 
-        // ! 以下 Base64 轉換方式, 是舊版寫法, 雖說可能有性能問題, 但目前沒遇到就不改了
-
         const encoder = new TextEncoder();
         const decoder = new TextDecoder();
 
