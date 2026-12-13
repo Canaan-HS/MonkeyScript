@@ -70,7 +70,7 @@
             Headers: { "Content-Type": "application/json" },
             Data: JSON.stringify({ "taskId": "614115862249472" }),
             Async: true,
-            verifyStatus: (response) => response === undefined ? 1 : 0
+            verifyStatus: (response) => response?.message?.startsWith("Success") ? 0 : 1
         },
         {
             Name: "Android 台灣中文網",
