@@ -1,101 +1,229 @@
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName PresentationFramework
 
+<# ========== 配置區域 ========== #>
+
 $ScriptPath = $PSScriptRoot
 
-$jsFiles = Get-ChildItem -Path $ScriptPath -Filter *.js -File # 獲取當前路徑下的第一個 Js 文件名
-if ($jsFiles.Count -gt 0) {
-    $jsFiles = Join-Path -Path $ScriptPath -ChildPath $jsFiles[0].Name
-} else {
-    $jsFiles = $ScriptPath
-}
-
-# 編譯模式名稱
-$CompilerMode = @(
-    "uglifyjs 美化",
-    "uglifyjs 壓縮/混淆",
-    "uglifyjs 壓縮/美化",
-    "google-closure-compiler",
-    "uglifyjs [壓縮] + google-closure-compiler",
-    "google-closure-compiler + uglifyjs [壓縮/混淆]",
-    "google-closure-compiler + uglifyjs [壓縮/美化]"
-)
+# 取得當前路徑下的第一個 Js 檔案作為預設輸入
+$firstJsFile = Get-ChildItem -Path $ScriptPath -Filter *.js -File | Select-Object -First 1
+$DefaultInput = if ($firstJsFile) { $firstJsFile.FullName } else { $ScriptPath }
 
 # 編譯輸出路徑
-$Compile_Output_UPath = "R:\U_Compiler.js"
-$Compile_Output_GPath = "R:\G_Compiler.js"
+$OutputPath = "R:\Compiler.js"
 
-<# =========================== #>
+# 編譯模式：Key = 顯示名稱, Value = 命令模板
+# {0} = 輸入路徑, {1} = 輸出路徑
+$CompileModes = [ordered]@{
+    "uglifyjs 美化"                = 'uglifyjs "{0}" -b -o "{1}"'
+    "google-closure-compiler 壓縮" = 'google-closure-compiler --language_in ECMASCRIPT_NEXT --language_out ECMASCRIPT_NEXT --js "{0}" --js_output_file "{1}"'
+    # terser 的 -o 會對輸出目錄呼叫 mkdir，遇到 R:\ 根目錄會 EPERM，改用 stdout 重導向
+    "terser 壓縮"                  = 'terser "{0}" -c passes=2,drop_console,drop_debugger -m --format comments=false > "{1}"'
+    "esbuild 壓縮"                 = 'esbuild "{0}" --minify --drop:console --drop:debugger --legal-comments=none --outfile="{1}"'
+}
+
+# 依賴更新指令
+$UpdateCommand = "npm i -g uglify-js google-closure-compiler terser esbuild"
+
+# 開啟輸出檔的編輯器 (依優先順序)，都找不到時使用記事本
+$EditorPaths = @(
+    "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe",
+    "$env:ProgramFiles\Notepad++\notepad++.exe",
+    "${env:ProgramFiles(x86)}\Notepad++\notepad++.exe"
+)
+
+# 介面配色
+$Theme = @{
+    Bg     = "#0B1220"  # 視窗底色
+    Panel  = "#111C30"  # 元件底色
+    Active = "#12303A"  # 選取底色
+    Line   = "#263A5C"  # 邊框
+    Text   = "#D6E4FF"  # 主要文字
+    Dim    = "#6F85AD"  # 次要文字
+    Accent = "#3DF5B0"  # 強調 (磷光綠)
+    Cyan   = "#38C8FF"  # 滑鼠懸停 / 焦點
+}
+
+<# ========== UI 定義 ========== #>
 
 # 定義 XAML
-$xaml = @"
-    <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+$Xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="JavaScript Compiler"
-        ResizeMode="NoResize"
-        SizeToContent="WidthAndHeight"
-        WindowStartupLocation="CenterScreen">
-    <Grid Background="#FF20194A" Cursor="Arrow">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="80"/>
-            <!-- 路徑輸入 -->
-            <RowDefinition Height="513"/>
-            <!-- 模式選擇 -->
-        </Grid.RowDefinitions>
+        Width="700" SizeToContent="Height" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Bg}"
+        FontFamily="Consolas, Microsoft JhengHei UI" FontSize="14">
+    <Window.Resources>
+        <Style TargetType="TextBlock" x:Key="Section">
+            <Setter Property="Foreground" Value="{DynamicResource Dim}"/>
+            <Setter Property="Margin" Value="0,18,0,8"/>
+        </Style>
 
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="600"/>
-            <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource Panel}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Cyan}"/>
+                                <Setter TargetName="Box" Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Cyan}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Box" Property="Opacity" Value="0.6"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Height" Value="48"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Box" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="3" Padding="14,0">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="Mark" Text="[ ]" Width="42" Foreground="{DynamicResource Dim}"/>
+                                <ContentPresenter/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Cyan}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Cyan}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource Active}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="Mark" Property="Text" Value="[■]"/>
+                                <Setter TargetName="Mark" Property="Foreground" Value="{DynamicResource Accent}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <StackPanel Margin="24,20,24,20">
+        <TextBlock Text="&gt;_ JavaScript Compiler" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource Accent}"/>
+        <TextBlock x:Name="OutputText" Margin="0,6,0,0" Foreground="{DynamicResource Dim}"/>
 
         <!-- 路徑輸入 -->
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="28,0,0,0" Grid.ColumnSpan="2">
-            <TextBox Name="PathTextBox" Text="$jsFiles" Width="450" Height="50" Margin="15" FontWeight="Bold" VerticalAlignment="Center" TextAlignment="Center" VerticalContentAlignment="Center" FontSize="18" FontFamily="Arial Rounded MT Bold" SelectionTextBrush="#FF003EFF" Background="#FFB6FFFA" BorderBrush="#FF687EFF" Foreground="#FF003EFF" SelectionBrush="#FF43A9F9"/>
-            <Button Name="BrowseButton" Content="📂" Width="65" Height="30" FontWeight="Bold" Cursor="Hand" FontSize="18" Foreground="#FF1A33FF" Background="#FF9FBBFF" BorderBrush="#FF6D8CDE"/>
-        </StackPanel>
+        <TextBlock Text="// 輸入檔案" Style="{StaticResource Section}"/>
+        <DockPanel Height="44">
+            <Button x:Name="BrowseButton" DockPanel.Dock="Right" Content="📂" Width="60" Margin="10,0,0,0" FontSize="18"/>
+            <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="3" Background="{DynamicResource Panel}">
+                <TextBox x:Name="PathTextBox" Background="Transparent" BorderThickness="0" Margin="8,0" VerticalContentAlignment="Center"
+                         Foreground="{DynamicResource Cyan}" CaretBrush="{DynamicResource Accent}" SelectionBrush="{DynamicResource Cyan}"/>
+            </Border>
+        </DockPanel>
 
-        <!-- 模式選擇 (Margin 四值: 左,上,右,下) [使用 template 創建, 不知道怎麼同時給予 Name 和 Text, 只好土法煉鋼] -->
-        <StackPanel Name="ModesPanel" Grid.Row="1" Margin="46,5,0,0" HorizontalAlignment="Left" Width="401" Height="466" VerticalAlignment="Top">
-            <ToggleButton Name="Mode0" Width="380" Height="50" Margin="8" Cursor="Hand" FontSize="14" Background="#FF7C00FE" Foreground="#FFFFFCFC" BorderBrush="#FF6D8CDE">
-                <TextBlock Text="$($CompilerMode[0])" Margin="10" FontWeight="Bold" VerticalAlignment="Center"/>
-            </ToggleButton>
-            <ToggleButton Name="Mode1" Width="380" Height="50" Margin="8" Cursor="Hand" FontSize="14" Background="#FF7C00FE" Foreground="#FFFFFCFC" BorderBrush="#FF6D8CDE">
-                <TextBlock Text="$($CompilerMode[1])" Margin="10" FontWeight="Bold" VerticalAlignment="Center"/>
-            </ToggleButton>
-            <ToggleButton Name="Mode2" Width="380" Height="50" Margin="8" Cursor="Hand" FontSize="14" Background="#FF7C00FE" Foreground="#FFFFFCFC" BorderBrush="#FF6D8CDE">
-                <TextBlock Text="$($CompilerMode[2])" Margin="10" FontWeight="Bold" VerticalAlignment="Center"/>
-            </ToggleButton>
-            <ToggleButton Name="Mode3" Width="380" Height="50" Margin="8" Cursor="Hand" FontSize="14" Background="#FF7C00FE" Foreground="#FFFFFCFC" BorderBrush="#FF6D8CDE">
-                <TextBlock Text="$($CompilerMode[3])" Margin="10" FontWeight="Bold" VerticalAlignment="Center"/>
-            </ToggleButton>
-            <ToggleButton Name="Mode4" Width="380" Height="50" Margin="8" Cursor="Hand" FontSize="14" Background="#FF7C00FE" Foreground="#FFFFFCFC" BorderBrush="#FF6D8CDE">
-                <TextBlock Text="$($CompilerMode[4])" Margin="10" FontWeight="Bold" VerticalAlignment="Center"/>
-            </ToggleButton>
-            <ToggleButton Name="Mode5" Width="380" Height="50" Margin="8" Cursor="Hand" FontSize="14" Background="#FF7C00FE" Foreground="#FFFFFCFC" BorderBrush="#FF6D8CDE">
-                <TextBlock Text="$($CompilerMode[5])" Margin="10" FontWeight="Bold" VerticalAlignment="Center"/>
-            </ToggleButton>
-            <ToggleButton Name="Mode6" Width="380" Height="50" Margin="8" Cursor="Hand" FontSize="14" Background="#FF7C00FE" Foreground="#FFFFFCFC" BorderBrush="#FF6D8CDE">
-                <TextBlock Text="$($CompilerMode[6])" Margin="10" FontWeight="Bold" VerticalAlignment="Center"/>
-            </ToggleButton>
-        </StackPanel>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="150"/>
+            </Grid.ColumnDefinitions>
 
-        <!-- 編譯按鈕 -->
-        <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Width="138" Margin="0,14,10,0"  HorizontalAlignment="Right">
-            <Button Name="LibraryUpdate" Content="依賴更新" Width="100" Height="30" Margin="10" FontSize="14" FontWeight="Bold" Cursor="Hand" VerticalAlignment="Center" BorderBrush="#FF6D8CDE" Foreground="#FF1B08FF" Background="#FF9FBBFF"/>
-            <Button Name="Compiler" Content="代碼編譯" Width="100" Height="30" Margin="23" FontSize="14" FontWeight="Bold" Cursor="Hand" VerticalAlignment="Center" BorderBrush="#FF6D8CDE" Foreground="#FF1B08FF" Background="#FF9FBBFF"/>
-        </StackPanel>
-    </Grid>
-    </Window>
-"@
+            <!-- 模式選擇 -->
+            <StackPanel>
+                <TextBlock Text="// 編譯模式" Style="{StaticResource Section}"/>
+                <!-- 模式選擇 (由 CompileModes 迴圈產生) -->
+                <StackPanel x:Name="ModesPanel"/>
+            </StackPanel>
+
+            <!-- 編譯按鈕 -->
+            <DockPanel Grid.Column="1" Margin="16,45,0,8" LastChildFill="True">
+                <Button x:Name="UpdateButton" DockPanel.Dock="Top" Content="依賴更新" Height="48"/>
+                <Button x:Name="CompileButton" Content="▶ 代碼編譯" Margin="0,8,0,0" FontSize="16"
+                        Background="{DynamicResource Accent}" Foreground="{DynamicResource Bg}" BorderBrush="{DynamicResource Accent}"/>
+            </DockPanel>
+        </Grid>
+
+        <Border Margin="0,8,0,0" Padding="0,10,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Line}">
+            <TextBlock x:Name="StatusText" Text="&gt; 就緒" Foreground="{DynamicResource Dim}" TextTrimming="CharacterEllipsis"/>
+        </Border>
+    </StackPanel>
+</Window>
+'@
+
+<# ========== UI 建立 ========== #>
 
 # 使用 StringReader 來讀取 XAML
-$reader = New-Object System.IO.StringReader($xaml)
-$xmlReader = [System.Xml.XmlReader]::Create($reader)
-$window = [Windows.Markup.XamlReader]::Load($xmlReader)
+$xmlReader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($Xaml))
+$Window = [Windows.Markup.XamlReader]::Load($xmlReader)
 
-function SelectFile {
+# 套用配色
+$brushConverter = [System.Windows.Media.BrushConverter]::new()
+foreach ($key in $Theme.Keys) {
+    $Window.Resources[$key] = $brushConverter.ConvertFromString($Theme[$key])
+}
+
+# 取得具名元件
+$Ui = @{}
+foreach ($name in "OutputText", "PathTextBox", "BrowseButton", "ModesPanel", "UpdateButton", "CompileButton", "StatusText") {
+    $Ui[$name] = $Window.FindName($name)
+}
+
+$Ui.PathTextBox.Text = $DefaultInput
+$Ui.OutputText.Text = "輸出 → $OutputPath"
+
+# 透過迴圈產生模式按鈕
+foreach ($modeName in $CompileModes.Keys) {
+    $radio = [System.Windows.Controls.RadioButton]::new()
+    $radio.Content = $modeName
+    $radio.GroupName = "CompileMode"  # 同群組只能選一個，自動取消先前選擇的項目
+    $radio.Add_Checked({ Set-Status "已選擇：$($this.Content)" })
+    [void]$Ui.ModesPanel.Children.Add($radio)
+}
+
+<# ========== 後端操作 ========== #>
+
+function Set-Status {
+    param([string]$Text)
+
+    $Ui.StatusText.Text = "> $Text"
+    # 讓畫面先刷新，避免後續指令阻塞時看不到狀態
+    $Window.Dispatcher.Invoke([Action] {}, [System.Windows.Threading.DispatcherPriority]::Background)
+}
+
+function Show-Message {
+    param(
+        [string]$Message,
+        [string]$Title,
+        [System.Windows.Forms.MessageBoxIcon]$Icon = "Error"
+    )
+
+    [void][System.Windows.Forms.MessageBox]::Show($Message, $Title, "OK", $Icon)
+}
+
+function Get-TextTail {
+    param([string]$Text, [int]$MaxLength)
+
+    if ($Text.Length -le $MaxLength) { return $Text }
+    return $Text.Substring($Text.Length - $MaxLength)
+}
+
+function Select-InputFile {
     $fileDialog = New-Object System.Windows.Forms.OpenFileDialog
     try {
         $fileDialog.InitialDirectory = $ScriptPath
@@ -103,122 +231,145 @@ function SelectFile {
         $fileDialog.Filter = "JavaScript (*.js)|*.js"
 
         if ($fileDialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-            return $fileDialog.FileName
+            $Ui.PathTextBox.Text = $fileDialog.FileName
         }
-    } finally {
+    }
+    finally {
         $fileDialog.Dispose()
     }
-    return $null
 }
-# 路徑選擇按鈕
-$window.FindName("BrowseButton").Add_Click({
-    $Select = SelectFile
-    if ($Select) {
-        $window.FindName("PathTextBox").Text = $Select
+
+function Invoke-ShellCommand {
+    param([string]$Command, [string]$Status)
+
+    Set-Status $Status
+    Write-Host "執行: $Command" -ForegroundColor DarkCyan
+
+    try {
+        [System.Windows.Input.Mouse]::OverrideCursor = [System.Windows.Input.Cursors]::Wait
+        # 逐行轉成字串，避免 stderr 被包裝成 PowerShell 錯誤訊息格式
+        $lines = & cmd.exe /d /s /c $Command 2>&1 | ForEach-Object { "$_" }
+        $exitCode = $LASTEXITCODE
     }
-})
+    finally {
+        [System.Windows.Input.Mouse]::OverrideCursor = $null
+    }
 
-# 選擇模式
-$Selected = @($null)
-$Mode = @{Choose=$null}
+    $text = ($lines -join "`n").Trim()
+    if ($text) { Write-Host $text }
 
-$ModePanel_Children = $window.FindName("ModesPanel").Children
-$ModePanel_Children | ForEach-Object {
-    $_.Add_Checked({
-        param($eventSender, $e)
-
-        if ($Selected[0]) { # 取消先前選擇的項目
-            $Selected[0].IsEnabled = $true
-            $Selected[0].IsChecked = $false
-        }
-
-        $Selected[0] = $eventSender
-        $eventSender.IsEnabled = $false
-        $Mode.Choose = $eventSender.Name
-    })
+    return [pscustomobject]@{
+        ExitCode = $exitCode
+        Output   = $text
+    }
 }
 
-function CMD($command) {
-    Start-Process cmd.exe -ArgumentList "/c $command" -NoNewWindow -Wait
+function Open-OutputFile {
+    param([string]$FilePath)
+
+    # 不使用 .js 的系統關聯，避免被 node.exe 當成腳本執行
+    $editor = $EditorPaths |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+    Select-Object -First 1
+    if (-not $editor) { $editor = "notepad.exe" }
+
+    try {
+        Start-Process -FilePath $editor -ArgumentList "`"$FilePath`"" -ErrorAction Stop
+    }
+    catch {
+        Show-Message "無法開啟輸出檔：`n$FilePath`n`n$($_.Exception.Message)" "開啟失敗" "Warning"
+    }
 }
+
+function Update-Dependency {
+    $result = Invoke-ShellCommand -Command $UpdateCommand -Status "依賴更新中..."
+
+    if ($result.ExitCode -ne 0) {
+        Set-Status "依賴更新失敗"
+        Show-Message "依賴項目更新失敗 (ExitCode: $($result.ExitCode))`n`n$(Get-TextTail $result.Output 1200)" "更新失敗"
+        return
+    }
+
+    Set-Status "依賴項目已更新"
+    Show-Message "依賴項目已更新" "更新完成" "Information"
+}
+
+function Start-Compile {
+    $selected = $Ui.ModesPanel.Children | Where-Object { $_.IsChecked } | Select-Object -First 1
+    if (-not $selected) {
+        Show-Message "需要選擇編譯模式" "未選擇模式"
+        return
+    }
+
+    $inputPath = $Ui.PathTextBox.Text
+    if ([string]::IsNullOrWhiteSpace($inputPath) -or -not (Test-Path -LiteralPath $inputPath -PathType Leaf)) {
+        Show-Message "確認輸入的文件路徑是否正確" "錯誤編譯路徑"
+        return
+    }
+
+    if ([System.IO.Path]::GetFullPath($inputPath) -eq [System.IO.Path]::GetFullPath($OutputPath)) {
+        Show-Message "輸出路徑不能和輸入路徑相同" "錯誤輸出路徑"
+        return
+    }
+
+    $outputDir = [System.IO.Path]::GetDirectoryName($OutputPath)
+    if ($outputDir -and -not (Test-Path -LiteralPath $outputDir)) {
+        New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+    }
+
+    # 先刪除舊輸出，避免編譯失敗時開啟到上一次的舊檔
+    Remove-Item -LiteralPath $OutputPath -Force -ErrorAction SilentlyContinue
+
+    $command = $CompileModes[$selected.Content] -f $inputPath, $OutputPath
+    $result = Invoke-ShellCommand -Command $command -Status "編譯中：$($selected.Content) ..."
+
+    if ($result.ExitCode -ne 0) {
+        Set-Status "編譯失敗 (ExitCode: $($result.ExitCode))"
+        Show-Message "編譯失敗 (ExitCode: $($result.ExitCode))`n`n$command`n`n$(Get-TextTail $result.Output 1500)" "編譯失敗"
+        return
+    }
+
+    if (-not (Test-Path -LiteralPath $OutputPath -PathType Leaf)) {
+        Set-Status "找不到輸出檔"
+        Show-Message "編譯指令已結束，但找不到輸出檔：`n$OutputPath" "找不到輸出檔"
+        return
+    }
+
+    $inputSize = (Get-Item -LiteralPath $inputPath).Length
+    $outputSize = (Get-Item -LiteralPath $OutputPath).Length
+    $change = if ($inputSize -gt 0) { [math]::Round((1 - $outputSize / $inputSize) * 100, 1) } else { 0 }
+    $changeText = if ($change -ge 0) { "減少 $change%" } else { "增加 $([math]::Abs($change))%" }
+    $summary = "$([math]::Round($inputSize / 1KB, 1)) KB → $([math]::Round($outputSize / 1KB, 1)) KB ($changeText)"
+
+    Set-Status "編譯完成：$summary"
+    Show-Message "編譯完成`n`n$summary" "編譯完成" "Information"
+    Open-OutputFile -FilePath $OutputPath
+}
+
+<# ========== 事件綁定 ========== #>
+
+# 路徑選擇按鈕
+$Ui.BrowseButton.Add_Click({ Select-InputFile })
 
 # 依賴更新
-$window.FindName("LibraryUpdate").Add_Click({
-    CMD("npm install uglify-js -g")
-    CMD("npm i -g google-closure-compiler")
-
-    [System.Windows.Forms.MessageBox]::Show(
-        "依賴項目已更新", "更新完成",
-        [System.Windows.Forms.MessageBoxButtons]::OK,
-        [System.Windows.Forms.MessageBoxIcon]::Information
-    )
-})
+$Ui.UpdateButton.Add_Click({ Update-Dependency })
 
 # 編譯按鈕
-$window.FindName("Compiler").Add_Click({
-    if ($null -eq $Mode.Choose) {
-        [System.Windows.Forms.MessageBox]::Show(
-            "需要選擇編譯模式", "未選擇模式",
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error
-        )
-        return
-    }
+$Ui.CompileButton.Add_Click({
+        try {
+            Start-Compile
+        }
+        catch {
+            Set-Status "發生錯誤"
+            Show-Message $_.Exception.Message "編譯失敗"
+        }
+    })
 
-    $Path = $window.FindName("PathTextBox").Text
-    if ($null -eq $Path -or -not(Test-Path $Path)) {
-        [System.Windows.Forms.MessageBox]::Show(
-            "確認輸入的文件路徑是否正確", "錯誤編譯路徑",
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error
-        )
-        return
-    }
-
-    $OpenPath = $null
-
-    switch ($Mode.Choose) {
-        "Mode0" { # uglifyjs 美化
-            uglifyjs $Path -b -o $Compile_Output_UPath
-            $OpenPath = $Compile_Output_UPath
-        }
-        "Mode1" { # uglifyjs 壓縮/混淆
-            uglifyjs $Path -c -m -o $Compile_Output_UPath
-            $OpenPath = $Compile_Output_UPath
-        }
-        "Mode2" { # uglifyjs 壓縮/美化
-            # uglifyjs $Path -c -o $Compile_Output_UPath # 壓縮
-            uglifyjs $Path -c -b -o $Compile_Output_UPath # 壓縮美化
-            $OpenPath = $Compile_Output_UPath
-        }
-        "Mode3" { # google-closure-compiler 進階壓縮
-            google-closure-compiler $Path --language_out ECMASCRIPT_NEXT --js_output_file $Compile_Output_GPath
-            $OpenPath = $Compile_Output_GPath
-        }
-        "Mode4" { # uglifyjs(壓縮) + google-closure-compiler(預設)
-            uglifyjs $Path -c -o $Compile_Output_UPath
-            google-closure-compiler $Compile_Output_UPath --js_output_file $Compile_Output_GPath
-            $OpenPath = $Compile_Output_GPath
-        }
-        "Mode5" { # google-closure-compiler(預設) + uglifyjs(壓縮/混淆)
-            google-closure-compiler $Path --js_output_file $Compile_Output_GPath
-            uglifyjs $Compile_Output_GPath -c -m -o $Compile_Output_UPath
-            $OpenPath = $Compile_Output_UPath
-        }
-        "Mode6" { # google-closure-compiler(預設) + uglifyjs(壓縮/美化)
-            google-closure-compiler $Path --js_output_file $Compile_Output_GPath
-            uglifyjs $Compile_Output_GPath -c -b -o $Compile_Output_UPath
-            $OpenPath = $Compile_Output_UPath
-        }
-    }
-
-    if (Test-Path $OpenPath) {
-        Start-Process $OpenPath
-    }
-})
+<# =========================== #>
 
 try {
-    $window.ShowDialog() # 顯示窗口
-} finally {
-    $window.Close() # 釋放窗口資源
+    [void]$Window.ShowDialog() # 顯示窗口
+}
+finally {
+    $Window.Close() # 釋放窗口資源
 }
