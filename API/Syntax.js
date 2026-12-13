@@ -1770,14 +1770,14 @@ const Lib = (() => {
                 ? name.endsWith(".txt") ? name : `${name}.txt`
                 : `Untitled-${crypto.randomUUID().slice(9, 23)}.txt`;
 
-            const Text = new Blob([data], { type: "text/plain" });
-            const Link = document.createElement("a");
-            Link.href = URL.createObjectURL(Text);
-            Link.download = name;
-            Link.click();
+            const content = new Blob([data], { type: "text/plain" });
+            const aEl = document.createElement("a");
+            aEl.href = URL.createObjectURL(content);
+            aEl.download = name;
+            aEl.click();
 
-            URL.revokeObjectURL(Link.href);
-            Link.remove();
+            URL.revokeObjectURL(aEl.href);
+            aEl.remove();
 
             success?.({ State: true });
         } catch (error) { success?.({ State: false, Info: error }) }
@@ -1801,14 +1801,14 @@ const Lib = (() => {
                 ? name.endsWith(".json") ? name : `${name}.json`
                 : `Untitled-${crypto.randomUUID().slice(9, 23)}.json`;
 
-            const Json = new Blob([data], { type: "application/json" });
-            const Link = document.createElement("a");
-            Link.href = URL.createObjectURL(Json);
-            Link.download = name;
-            Link.click();
+            const content = new Blob([data], { type: "application/json" });
+            const aEl = document.createElement("a");
+            aEl.href = URL.createObjectURL(content);
+            aEl.download = name;
+            aEl.click();
 
-            URL.revokeObjectURL(Link.href);
-            Link.remove();
+            URL.revokeObjectURL(aEl.href);
+            aEl.remove();
 
             success?.({ State: true });
         } catch (error) { success?.({ State: false, Info: error }) }
