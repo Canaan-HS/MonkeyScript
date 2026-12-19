@@ -1,8 +1,9 @@
 // ==UserScript==
-// @name         網頁播放器
-// @version      2026.09.10
-// @description  添加網頁播放器
+// @name         快速網頁播放器
+// @version      0.0.1-Alpha
 // @author       Canaan HS
+// @description  添加網頁播放器
+
 // @match        https://monsnode.com/*
 
 // @license      MPL-2.0
