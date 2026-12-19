@@ -2,7 +2,7 @@
 // @name         Hanime1 簡單優化
 // @name:zh-TW   Hanime1 簡單優化
 // @name:zh-CN   Hanime1 简单优化
-// @version      0.0.1-Bate
+// @version      0.0.1-Alpha
 // @author       Canaan HS
 // @description  Hanime1 電腦版觀影體驗優化，移除礙眼的中心圖示，媒體暫停時也可自動隱藏控製器和遊標，手動觸發建立快照預覽圖 (實驗性)，懸浮於進度條上方顯示畫面預覽。
 // @description:zh-TW Hanime1 電腦版觀影體驗優化，移除礙眼的中心圖示，媒體暫停時也可自動隱藏控製器和遊標，手動觸發建立快照預覽圖 (實驗性)，懸浮於進度條上方顯示畫面預覽。
