@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         定時簽到
-// @version      0.0.1
+// @version      0.0.1-Alpha
 // @author       Canaan HS
 // @description  定時簽到
 
