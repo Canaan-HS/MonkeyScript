@@ -76,7 +76,7 @@ const Parame = {
         return value;
     },
     // 搜尋頁面 ./artists*
-    Artists: /.+(?<!favorites)\/artists.*/,
+    Artists: /.+(?<!favorites)\/(artists|missing).*/,
     // 預覽頁的藝術家其他頁面連結 ./links | ./links/new
     Links: /.+\/user\/[^\/]+\/links.*/,
     // 預覽頁的推薦 ./recommended
