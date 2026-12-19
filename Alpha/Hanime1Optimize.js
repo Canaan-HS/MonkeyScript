@@ -17,9 +17,10 @@
 
 // @require      https://update.greasyfork.org/scripts/487608/1755350/SyntaxLite_min.js
 
-// @run-at       document-start
 // @grant        GM_registerMenuCommand
 // @grant        GM_unregisterMenuCommand
+
+// @run-at       document-start
 // ==/UserScript==
 
 (async () => {
