@@ -14,8 +14,9 @@
 // @require      https://cdnjs.cloudflare.com/ajax/libs/plyr/3.8.4/plyr.min.js
 // @require      https://update.greasyfork.org/scripts/487608/1755350/SyntaxLite_min.js
 
-// @run-at       document-start
 // @grant        GM_getResourceText
+
+// @run-at       document-start
 // ==/UserScript==
 
 /**
