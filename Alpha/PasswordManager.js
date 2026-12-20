@@ -248,6 +248,7 @@
                 --${Namespace}-accent: #3b82f6;
                 --${Namespace}-accent-fg: #ffffff;
                 --${Namespace}-danger: #ef4444;
+                --${Namespace}-success: #22c55e;
                 --${Namespace}-radius: 10px;
                 --${Namespace}-shadow: 0 8px 30px rgba(0,0,0,.18);
                 --${Namespace}-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
@@ -360,12 +361,24 @@
             .${Namespace}-hint { font-size: 11.5px; color: var(--${Namespace}-fg-muted); line-height: 1.5; margin: 10px; }
             .${Namespace}-mask-value { font-family: monospace; font-size: 13px; }
             .${Namespace}-toast {
-                position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
-                z-index: 2147483001; padding: 9px 16px; border-radius: 8px; pointer-events: none;
-                background: var(--${Namespace}-fg); color: var(--${Namespace}-bg);
-                box-shadow: var(--${Namespace}-shadow); font-size: 12.5px;
+                position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+                z-index: 2147483001; display: flex; align-items: center; gap: 10px;
+                max-width: min(420px, 92vw); padding: 12px 18px; pointer-events: none;
+                background: var(--${Namespace}-bg); color: var(--${Namespace}-fg);
+                border: 1px solid var(--${Namespace}-border);
+                border-left: 4px solid var(--${Namespace}-success);
+                border-radius: var(--${Namespace}-radius);
+                box-shadow: var(--${Namespace}-shadow);
+                font-size: 14px; line-height: 1.4;
+                animation: ${Namespace}-toast-in .2s ease-out;
             }
-            .${Namespace}-toast.error { background: var(--${Namespace}-danger); color: #fff; }
+            .${Namespace}-toast.error { border-left-color: var(--${Namespace}-danger); }
+            .${Namespace}-toast-icon { flex: none; font-size: 16px; font-weight: 700; color: var(--${Namespace}-success); }
+            .${Namespace}-toast.error .${Namespace}-toast-icon { color: var(--${Namespace}-danger); }
+            @keyframes ${Namespace}-toast-in {
+                from { opacity: 0; transform: translate(-50%, -12px); }
+                to { opacity: 1; transform: translate(-50%, 0); }
+            }
             .${Namespace}-script-editor {
                 position: relative; height: 300px; margin: 0 0 12px; overflow: hidden;
                 background: var(--${Namespace}-bg-2); border: 1px solid var(--${Namespace}-border);
@@ -570,13 +583,24 @@
 
             return { host, shadow, handle };
         },
+        _toast: null, // 目前顯示中的 toast host，同時只留一個
         toast(text, { error = false } = {}) {
+            createUI._toast?.remove();
             const { host, shadow } = createUI.shadowHost();
-            shadow.appendChild(Lib.createElement('div', {
+            createUI._toast = host;
+
+            const box = Lib.createElement('div', {
                 class: `${Namespace}-toast${error ? ' error' : ''}`,
-                text
-            }));
-            setTimeout(() => host.remove(), 2200);
+                attr: { role: error ? 'alert' : 'status' }
+            });
+            Lib.createElement(box, 'span', { class: `${Namespace}-toast-icon`, text: error ? '✕' : '✓' });
+            Lib.createElement(box, 'span', { text });
+            shadow.appendChild(box);
+
+            setTimeout(() => {
+                host.remove();
+                if (createUI._toast === host) createUI._toast = null;
+            }, error ? 4500 : 2500);
         },
         popup({ title, width = 280, anchor = null } = {}) {
             const { host, shadow, handle } = createUI.frame({ title });
@@ -1301,7 +1325,7 @@
         async function waitFor(selector, timeout = 10000) {
             const end = Date.now() + timeout;
             while (Date.now() < end) {
-                const element = document.querySelector(selector);
+                const element = Lib.$q(selector);
                 if (element?.getClientRects().length) return element;
                 await Lib.sleep(200);
             }
