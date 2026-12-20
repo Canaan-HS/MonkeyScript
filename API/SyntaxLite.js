@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         SyntaxLite
-// @version      2026.11.01
+// @version      2026.12.20-Beta
 // @author       Canaan HS
 // @description  Library for simplifying code logic and syntax (Lite)
 // @namespace    https://greasyfork.org/users/989635
@@ -37,6 +37,9 @@ const Lib = (() => {
 
     /* ========== 通用常用 ========== */
 
+    // ! 2026/12 Chrome 159 環境測試, 該函數已經比 query 稍慢或是持平, 已無優勢, 只剩簡化語法作用
+    // ! 後續根據使用淘汰該分流寫法, 只使用原生 query 去簡化
+
     /**
      * @description 查詢語法簡化
      * @example
@@ -50,24 +53,29 @@ const Lib = (() => {
      * 不支援鏈式
      * $qa("div").$qa("span")
      */
+    const supportNode = new Set([1, 9, 11]);
+
     function selector(root = document, select, all) {
-        if (root?.nodeType !== 1 && root?.nodeType !== 9) return all ? [] : undefined;
+        if (!supportNode.has(root?.nodeType)) return all ? [] : undefined;
 
         const head = select[0];
         const headless = select.slice(1);
         const complicated = /[ .#:[\]>+~*,()^$=]/.test(headless);
 
-        if (complicated) {
-            return all ? root.querySelectorAll(select) : root.querySelector(select);
-        }
-
-        if (!all && head === '#') { // (#id) 選擇器 nodeType 9 是 document, 元素這樣判斷比 instanceof 更安全更快
-            return root.nodeType === 9 ? root.getElementById(headless) : root.querySelector(select);
+        if (
+            complicated // 複雜選擇器
+            || (head !== '#' && root.nodeType === 11) // 不是 id 選擇器 且是 DocumentFragment, 另外兩種不支援
+        ) {
+            return all ? [...root.querySelectorAll(select)] : root.querySelector(select);
         }
 
         if (select[0] === '.') { // (.class) 選擇器
             const collection = root.getElementsByClassName(headless);
             return all ? [...collection] : collection[0];
+        }
+
+        if (!all && head === '#') { // (#id) 選擇器不支援 nodeType 1, 這樣判斷比 instanceof 更安全更快
+            return root.nodeType === 1 ? root.querySelector(select) : root.getElementById(headless);
         }
 
         // (tag) 選擇器
@@ -190,6 +198,7 @@ const Lib = (() => {
 
     // 簡化語法糖
     const sugar = {
+        // ! $Q 相關語法將在測試 $q 是否兼容 DocumentFragment & ShadowRoot 後, 進行移除
         $q: document.$q.bind(document),
         $Q: (root, select) => selector(root, select, false),
         $qa: document.$qa.bind(document),
@@ -241,7 +250,7 @@ const Lib = (() => {
         },
         /**
          * @description 創建元素
-         * ! 並無對所有參數類型做嚴格檢查, 傳錯會直接報錯
+         * ! 性能優先, 並無對所有參數做嚴格類型檢查, 傳錯會直接報錯
          * @param {element|string} arg1 - 添加的根元素 或 創建元素標籤
          * @param {string|object} arg2 - 創建元素標籤 或 元素屬性, arg2 = arg1 == element ? string : object
          * @param {object|undefined} arg3 - 元素屬性 或 不傳參數
@@ -324,8 +333,14 @@ const Lib = (() => {
                 }
             });
 
-            return root?.nodeType === 1
-                ? root.insertAdjacentElement(position, element) : element;
+            if (!root) return element
+            if (root.nodeType === 1) return root.insertAdjacentElement(position, element);
+            if (root.nodeType === 11) {
+                if (position === 'afterbegin') root.prepend(element);
+                else if (position === 'beforeend') root.append(element);
+                else return null; // beforebegin / afterend 對 fragment 無意義，行為與 DOM 掛載失敗時一致
+                return element;
+            }
         },
     };
 
@@ -348,7 +363,7 @@ const Lib = (() => {
      */
     async function onE(element, type, listener, add = {}, resolve) {
         try {
-            typeof element === "string" && (element = selector(document, element));
+            typeof element === "string" && (element = document.querySelector(element));
 
             let events = type.split(/\s*[\,|/]\s*/).filter(Boolean);
 
@@ -396,7 +411,7 @@ const Lib = (() => {
      */
     async function onEvent(element, type, listener, options = {}) {
         const { mark, ...opts } = options;
-        typeof element === "string" && (element = selector(document, element));
+        typeof element === "string" && (element = document.querySelector(element));
         const key = mark ?? element;
         const record = eventRecord.get(key);
 
@@ -432,7 +447,7 @@ const Lib = (() => {
             return;
         };
 
-        const key = mark ?? (typeof element === "string" ? selector(document, element) : element);
+        const key = mark ?? (typeof element === "string" ? document.querySelector(element) : element);
         const listens = eventRecord.get(key);
 
         if (listens) {
@@ -585,7 +600,7 @@ const Lib = (() => {
                 messages = args.slice(0, -1);
             };
 
-            // ! 前兩種狀況就不判斷, 是否含有 defaultOptions 的屬性了, 直接當他就是選項
+            // * 前兩種狀況就不判斷, 是否含有 defaultOptions 的屬性了, 直接當他就是選項
             if (lastIsObject && !firstIsObject) {
                 giveLast();
             } else if (firstIsObject && !lastIsObject) {
@@ -817,7 +832,12 @@ const Lib = (() => {
         }
     };
     async function waitEl(select, found, options = {}) {
-        const query = Array.isArray(select) ? waitCore.queryMap : waitCore.queryElement; //! 批量查找只能傳 Array
+
+        // * 批量查找只能傳 Array
+        const query = Array.isArray(select)
+            ? waitCore.queryMap
+            : waitCore.queryElement;
+
         const {
             raf = false,
             all = false,
